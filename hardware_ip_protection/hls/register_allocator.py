@@ -31,7 +31,7 @@ class RegisterAllocationResult:
         self.timing_table = timing_table
         self.cig = cig
         self.embedding_verified = embedding_verified
-        self.registers = [f"R{i}" for i in range(register_count)]
+        self.registers = [f"R{i}" for i in range(1, register_count + 1)]
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -79,7 +79,7 @@ class RegisterAllocator:
             coloring[node] = c
 
         num_regs = max(coloring.values()) + 1 if coloring else 1
-        var_to_reg: Dict[str, str] = {var: f"R{coloring[var]}" for var in nodes}
+        var_to_reg: Dict[str, str] = {var: f"R{coloring[var] + 1}" for var in nodes}
 
         # Verify invariant: No two connected nodes share a register
         for u, v in cig.edges:
@@ -94,7 +94,7 @@ class RegisterAllocator:
         for step in range(total_steps):
             timing_table[step] = {}
             for r_idx in range(num_regs):
-                r_name = f"R{r_idx}"
+                r_name = f"R{r_idx + 1}"
                 resident = None
                 for var, reg in var_to_reg.items():
                     if reg == r_name:

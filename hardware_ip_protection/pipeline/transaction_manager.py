@@ -54,10 +54,52 @@ AVAILABLE_DESIGNS = [
     {
         "id": "iir_butterworth",
         "name": "IIR Butterworth Filter",
-        "description": "13-node, 7-control-step IIR Butterworth filter benchmark",
+        "description": "13-node, 7-control-step IIR Butterworth filter benchmark (v1..v27)",
         "default_rule": "iir_butterworth_rule_v1",
         "supported_rules": ["iir_butterworth_rule_v1", "iir_butterworth_5rule_v1"],
-    }
+    },
+    {
+        "id": "4dct",
+        "name": "4DCT",
+        "description": "7-node, 4-control-step 4-point DCT (v1..v15)",
+        "default_rule": "iir_butterworth_5rule_v1",
+        "supported_rules": ["iir_butterworth_rule_v1", "iir_butterworth_5rule_v1"],
+    },
+    {
+        "id": "8dct",
+        "name": "8DCT",
+        "description": "15-node, 8-control-step 8-point DCT (v1..v31)",
+        "default_rule": "iir_butterworth_5rule_v1",
+        "supported_rules": ["iir_butterworth_rule_v1", "iir_butterworth_5rule_v1"],
+    },
+    {
+        "id": "dwt",
+        "name": "DWT",
+        "description": "17-node, 10-control-step Discrete Wavelet Transform (v1..v27)",
+        "default_rule": "iir_butterworth_5rule_v1",
+        "supported_rules": ["iir_butterworth_rule_v1", "iir_butterworth_5rule_v1"],
+    },
+    {
+        "id": "cnn3x3",
+        "name": "CNN (3x3)",
+        "description": "17-node, 9-control-step 3x3 convolution kernel (v1..v35)",
+        "default_rule": "iir_butterworth_5rule_v1",
+        "supported_rules": ["iir_butterworth_rule_v1", "iir_butterworth_5rule_v1"],
+    },
+    {
+        "id": "fir16",
+        "name": "16-Tap FIR Filter",
+        "description": "31-node, 16-control-step 16-tap FIR filter (v1..v63)",
+        "default_rule": "iir_butterworth_5rule_v1",
+        "supported_rules": ["iir_butterworth_rule_v1", "iir_butterworth_5rule_v1"],
+    },
+    {
+        "id": "cnn5x5",
+        "name": "CNN (5x5)",
+        "description": "49-node, 10-control-step 5x5 convolution kernel (v1..v99)",
+        "default_rule": "iir_butterworth_5rule_v1",
+        "supported_rules": ["iir_butterworth_rule_v1", "iir_butterworth_5rule_v1"],
+    },
 ]
 
 AVAILABLE_ENCODING_RULES = [
@@ -286,19 +328,30 @@ class TransactionManager:
     def generate_original_encoding(self, use_table_quirks: bool = False) -> TransactionState:
         """
         Executes the deterministic structural encoder for the selected design/rule.
-        Computes D and C_D = Commit(D).
+        Computes D and C_D = Commit(D) uniformly across all 7 designs using v1..vN
+        variables and 1-indexed R1..Rk registers.
         """
         is_five_rule = (self.state.encoding_rule_id == "iir_butterworth_5rule_v1")
         mode = "five_rule" if is_five_rule else "four_rule"
 
-        if self.state.design_id == "iir_butterworth":
-            enc_res: StructuralEncodingResult = DesignStructuralEncoder.encode_golden_butterworth(
-                use_document_table_quirks=use_table_quirks,
-                mode=mode,
-                is_secured=False,
-            )
-        else:
-            raise ValueError(f"No encoder implemented for design '{self.state.design_id}'")
+        from hardware_ip_protection.hls.benchmark_designs import build_design
+        from hardware_ip_protection.hls.cig import CIG
+        from hardware_ip_protection.hls.register_allocator import RegisterAllocator
+
+        dfg, sched = build_design(self.state.design_id)
+        var_to_reg = None
+        if is_five_rule:
+            orig_alloc = RegisterAllocator.allocate(CIG(sched))
+            var_to_reg = orig_alloc.variable_to_register
+
+        enc_res: StructuralEncodingResult = DesignStructuralEncoder.encode_scheduled_dfg(
+            sched,
+            use_document_table_quirks=use_table_quirks if self.state.design_id == "iir_butterworth" else False,
+            allow_sub_as_adder=True,
+            mode=mode,
+            var_to_reg=var_to_reg,
+            num_variables=len(dfg.storage_variables),
+        )
 
         D = enc_res.canonical_bitstream
         pe = PedersenEngine()
@@ -723,10 +776,13 @@ class TransactionManager:
         if not self.state.buyer_approved or not self.state.buyer_bitstream_B:
             raise ValueError("Buyer contribution must be approved and received before generating watermark.")
 
-        # Ensure design encoding D matches the active encoding rule mode (251 bits for 5-rule, 143 bits for 4-rule)
+        # Ensure design encoding D exists for the active design/rule
         is_five_rule = (self.state.encoding_rule_id == "iir_butterworth_5rule_v1")
-        expected_d_len = 251 if is_five_rule else 143
-        if not self.state.design_encoding_D or len(self.state.design_encoding_D) != expected_d_len:
+        if self.state.design_id == "iir_butterworth":
+            expected_d_len = 251 if is_five_rule else 143
+            if not self.state.design_encoding_D or len(self.state.design_encoding_D) != expected_d_len:
+                self.generate_original_encoding()
+        elif not self.state.design_encoding_D:
             self.generate_original_encoding()
 
         tx_id = transaction_id or self.state.transaction_id or "TX-001"
@@ -735,7 +791,8 @@ class TransactionManager:
         lic_type = license_type or self.state.license_type or "exclusive"
         key_tx = k_tx or self.state.transaction_credentials.get("k_tx", "K_tx_symmetric_credential_secret_777")
 
-        dfg = create_iir_butterworth()
+        from hardware_ip_protection.hls.benchmark_designs import build_design
+        dfg, _ = build_design(self.state.design_id)
         from hardware_ip_protection.crypto.design_hasher import DesignHasher
         canonical_str = DesignHasher.canonicalize_dfg(dfg.to_dict())
         design_hash = hashlib.sha256(canonical_str.encode("utf-8")).hexdigest()
@@ -876,10 +933,13 @@ class TransactionManager:
         lic_type = self.state.license_type or "exclusive"
         key_tx = self.state.transaction_credentials.get("k_tx", "K_tx_symmetric_credential_secret_777")
 
-        # Ensure design encoding D matches active rule mode
+        # Ensure design encoding D exists for the active design/rule
         is_five_rule = (self.state.encoding_rule_id == "iir_butterworth_5rule_v1")
-        expected_d_len = 251 if is_five_rule else 143
-        if not self.state.design_encoding_D or len(self.state.design_encoding_D) != expected_d_len:
+        if self.state.design_id == "iir_butterworth":
+            expected_d_len = 251 if is_five_rule else 143
+            if not self.state.design_encoding_D or len(self.state.design_encoding_D) != expected_d_len:
+                self.generate_original_encoding()
+        elif not self.state.design_encoding_D:
             self.generate_original_encoding()
 
         # Ensure transaction factor T exists
@@ -897,14 +957,18 @@ class TransactionManager:
             self.state.transaction_factor_hex = hex(int(t_bits, 2))[2:].zfill(64)
             self.state.transaction_factor_length = len(t_bits)
 
-        dfg = create_iir_butterworth()
+        from hardware_ip_protection.hls.benchmark_designs import build_design
+        dfg, sched_ref = build_design(self.state.design_id)
+        res_cfg = dict(sched_ref.resource_config)
+        sched_opt = sched_ref
         pipeline = ProtectionPipeline()
 
         actual_len = 256 if (watermark_length is None or watermark_length == "auto") else int(watermark_length)
 
         init_ctx = {
             "dfg": dfg,
-            "resource_config": {"add": 2, "mul": 2, "sub": 2},
+            "resource_config": res_cfg,
+            "scheduled_dfg": sched_opt,
             "transaction_record": {
                 "transaction_id": tx_id,
                 "seller_id": s_id,
@@ -1058,22 +1122,30 @@ class TransactionManager:
         mode = "five_rule" if is_five_rule else "four_rule"
 
         # Reconstruct E_S from protected RTL structure using the structural encoder
-        if self.state.design_id == "iir_butterworth":
-            enc_res = DesignStructuralEncoder.encode_golden_butterworth(
-                use_document_table_quirks=False,
-                mode=mode,
-                is_secured=True,
-            )
-            self.state.secured_encoding_E_S = enc_res.to_dict()
-        else:
-            # pyrefly: ignore[missing-import]
-            from hardware_ip_protection.hls.dfg_generator import create_iir_butterworth
-            from hardware_ip_protection.hls.scheduler import ListScheduler
-            dfg = create_iir_butterworth()
-            scheduler = ListScheduler({"mul": 2, "add": 1})
-            sched = scheduler.schedule(dfg)
-            enc_res = DesignStructuralEncoder.encode_scheduled_dfg(sched, rule4_width=2, mode=mode)
-            self.state.secured_encoding_E_S = enc_res.to_dict()
+        from hardware_ip_protection.hls.benchmark_designs import build_design
+        from hardware_ip_protection.hls.cig import CIG
+        from hardware_ip_protection.hls.register_allocator import RegisterAllocator
+
+        dfg, sched = build_design(self.state.design_id)
+        post_bindings = DesignStructuralEncoder.parse_register_bindings_from_verilog(self.state.watermarked_RTL or "")
+        orig_bindings = None
+        if is_five_rule:
+            orig_alloc = RegisterAllocator.allocate(CIG(sched))
+            orig_bindings = orig_alloc.variable_to_register
+            if not post_bindings or len(post_bindings) < len(dfg.storage_variables):
+                merged = dict(orig_bindings)
+                merged.update({k.lower(): v for k, v in (post_bindings or {}).items()})
+                post_bindings = merged
+
+        enc_res = DesignStructuralEncoder.encode_scheduled_dfg(
+            sched,
+            allow_sub_as_adder=True,
+            mode=mode,
+            var_to_reg=post_bindings if is_five_rule else None,
+            num_variables=len(dfg.storage_variables),
+            original_var_to_reg=orig_bindings,
+        )
+        self.state.secured_encoding_E_S = enc_res.to_dict()
 
         if is_five_rule:
             pe = PedersenEngine()

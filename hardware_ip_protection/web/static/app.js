@@ -2292,18 +2292,22 @@ function updateCapacityDisplay() {
     const customInput = document.getElementById("customWmLength");
 
     if (mode === "auto") {
-        capStatusVal.textContent = "SUPPORTED (Automatic Max)";
+        capStatusVal.textContent = "SUPPORTED (Automatic: 256 bits)";
+        capStatusVal.className = "status-match";
+    } else if (["32", "64", "128", "256"].includes(mode)) {
+        const presetBits = parseInt(mode, 10);
+        capStatusVal.textContent = `SUPPORTED (${presetBits} bits)`;
         capStatusVal.className = "status-match";
     } else {
         const requested = parseInt(customInput.value, 10) || 0;
         if (requested <= 0) {
             capStatusVal.textContent = "INVALID LENGTH";
             capStatusVal.className = "status-invalid";
-        } else if (requested <= cap.feasible_embedding_capacity) {
-            capStatusVal.textContent = `SUPPORTED (${requested} / ${cap.feasible_embedding_capacity} bits)`;
+        } else if (requested <= 256) {
+            capStatusVal.textContent = `SUPPORTED (${requested} / 256 bits)`;
             capStatusVal.className = "status-match";
         } else {
-            capStatusVal.textContent = `TOO LARGE (${requested} > ${cap.feasible_embedding_capacity} bits max)`;
+            capStatusVal.textContent = `TOO LARGE (${requested} > 256 bits max)`;
             capStatusVal.className = "status-invalid";
         }
     }
@@ -2374,14 +2378,12 @@ function initProtectForm() {
         const bm = benchmarksMap[bmId];
         let watermarkLength = "auto";
 
-        if (wmLengthMode.value === "custom") {
+        if (["32", "64", "128", "256"].includes(wmLengthMode.value)) {
+            watermarkLength = parseInt(wmLengthMode.value, 10);
+        } else if (wmLengthMode.value === "custom") {
             const reqBits = parseInt(customWmLength.value, 10);
-            if (isNaN(reqBits) || reqBits <= 0) {
-                alert("Please enter a valid positive watermark length in bits.");
-                return;
-            }
-            if (bm && bm.capacity && reqBits > bm.capacity.feasible_embedding_capacity) {
-                alert(`Cannot embed ${reqBits} bits. Maximum design capacity is ${bm.capacity.feasible_embedding_capacity} bits.`);
+            if (isNaN(reqBits) || reqBits <= 0 || reqBits > 256) {
+                alert("Please enter a valid watermark length between 1 and 256 bits.");
                 return;
             }
             watermarkLength = reqBits;

@@ -34,20 +34,6 @@ class RTLGenerator:
         total_steps = sched.total_steps
         regs = list(reg_result.registers)
 
-        # For IIR Butterworth filter benchmark, ensure full V1..V27 storage-variable netlist bindings are emitted
-        if "butterworth" in dfg.name.lower():
-            from .structural_encoder import DesignStructuralEncoder
-            bw_ref = (
-                DesignStructuralEncoder.BUTTERWORTH_POST_EMBEDDING_REGISTERS
-                if is_protected
-                else DesignStructuralEncoder.BUTTERWORTH_PRE_EMBEDDING_REGISTERS
-            )
-            for v_name, r_name in bw_ref.items():
-                if v_name not in var_to_reg:
-                    var_to_reg[v_name] = r_name
-                if r_name not in regs:
-                    regs.append(r_name)
-
         # Clean header with concise provenance metadata (Section 18)
         lines = [
             f"// ========================================================================",

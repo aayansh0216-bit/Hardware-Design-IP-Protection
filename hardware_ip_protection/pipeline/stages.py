@@ -124,6 +124,9 @@ class SchedulingStage(PipelineStage):
     stage_id = "SchedulingStage"
 
     def execute(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        # Preserve an explicit pre-scheduled DFG when supplied (e.g., uploaded DFG schedules)
+        if ctx.get("scheduled_dfg") is not None:
+            return ctx
         dfg: DFG = ctx["raw_dfg"]
         res_config = ctx["resource_config"]
         scheduler = ListScheduler(res_config)
@@ -184,13 +187,21 @@ class TransactionWatermarkGenerationStage(PipelineStage):
         d_val = ctx.get("design_encoding_D") or ctx.get("D") or tx_info.get("design_encoding_D") or tx_info.get("D")
         b_val = ctx.get("buyer_contribution_B") or ctx.get("B") or tx_info.get("buyer_contribution_B") or tx_info.get("B") or tx_info.get("buyer_bitstream_B")
 
-        # Determine encoding rule mode and enforce matching D bitstream length
+        # Determine encoding rule mode (never overwrite non-Butterworth designs with static golden encoding)
         enc_mode = ctx.get("encoding_mode") or ctx.get("mode") or "four_rule"
         is_five_rule = enc_mode in ("five_rule", "5rule", "iir_butterworth_5rule_v1")
-        expected_d_len = 251 if is_five_rule else 143
 
-        if (not d_val or len(d_val) != expected_d_len) and ctx.get("dfg") and "butterworth" in ctx["dfg"].name.lower():
-            enc_res = DesignStructuralEncoder.encode_golden_butterworth(mode="five_rule" if is_five_rule else "four_rule")
+        if not d_val and ctx.get("scheduled_dfg") is not None:
+            sched_dfg = ctx["scheduled_dfg"]
+            orig_alloc = ctx.get("original_register_allocation")
+            var_to_reg = orig_alloc.variable_to_register if (is_five_rule and orig_alloc) else None
+            enc_res = DesignStructuralEncoder.encode_scheduled_dfg(
+                sched_dfg,
+                allow_sub_as_adder=True,
+                mode="five_rule" if is_five_rule else "four_rule",
+                var_to_reg=var_to_reg,
+                num_variables=len(sched_dfg.dfg.storage_variables),
+            )
             d_val = enc_res.canonical_bitstream
 
         if d_val:

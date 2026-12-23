@@ -10,11 +10,13 @@
 This project implements an end-to-end framework for protecting hardware Intellectual Property (IP) at the High-Level Synthesis (HLS) and Register-Transfer Level (RTL). It bridges cryptographic commitments, behavioral simulation, graph-theoretic constraint embedding, and judge-led interrogation.
 
 ### Core Capabilities
-1. **Structural Transaction Watermarking:** Derived using RFC 5869 HKDF-HMAC-SHA256 from the canonical transaction metadata, buyer biometric feature bitstream $B$, design structural encoding $D$, and transaction context $T$. Embedded exclusively during register allocation via artificial CIG constraints (mapping '0' to even–even variable pairs and '1' to odd–odd variable pairs) without altering the scheduling stage.
-2. **Pedersen Commitments over NIST P-256:** Independent information-theoretically hiding and computationally binding commitments for the transaction watermark ($C_W$), test vectors ($C_V$), original design encoding ($C_D$), and secured design encoding ($C_{ES}$).
-3. **Multi-Length Watermark Embedding (32, 64, 128, 256 bits):** Allows selecting 32, 64, 128, or 256 bits from the canonical 256-bit HKDF watermark to embed into CIG conflict constraints, dynamically updating CIG topology, graph-coloring register allocation, synthesized Verilog RTL, and secured structural encoding.
-4. **Behavioral Simulation Verification:** Cycle-accurate simulation comparing original and watermarked RTL against committed stratified pseudorandom test vectors to verify functional equivalence (100% output match).
-5. **Four Integrated User Profiles:**
+1. **Structural Transaction Watermarking:** Derived using RFC 5869 HKDF-HMAC-SHA256 from the canonical transaction metadata, buyer biometric feature bitstream $B$, design structural encoding $D$, and transaction context $T$. Embedded exclusively during register allocation via artificial CIG constraints (mapping `'0'` to even–even variable pairs and `'1'` to odd–odd variable pairs) using **empty-edge-first** sequential pool selection without altering the scheduling stage.
+2. **Multi-Design Support (7 Designs, Unified `v1..vN` / `R1..Rk`):** Supports `iir_butterworth`, `4dct`, `8dct`, `dwt`, `cnn3x3`, `fir16`, and `cnn5x5` using uniform `v1..vN` storage variables (eliminating parity collisions) and 1-indexed `R1..Rk` physical registers.
+3. **Pedersen Commitments over NIST P-256:** Independent information-theoretically hiding and computationally binding commitments for the transaction watermark ($C_W$), test vectors ($C_V$), original design encoding ($C_D$), and secured design encoding ($C_{ES}$).
+4. **Multi-Length Watermark Embedding (32, 64, 128, 256 bits):** Supports 32, 64, 128, or 256 bits on **all 7 designs** (including small designs such as 4DCT, which deterministically reuses pool pairs after exhausting unique pairs while transparently marking `pair_reused` / `ALREADY_EXISTS`).
+5. **Behavioral Simulation Verification:** Cycle-accurate simulation comparing original and watermarked RTL against committed stratified pseudorandom test vectors to verify functional equivalence (100% output match).
+6. **Generalized Black-Box Interrogation Engine:** `MultiDesignInterrogationEngine` discovers `E4 || Rule5` across all 7 designs purely through structural questions, **Block-0 auto-detection**, pattern inference, and internal consistency checks (`H0–H11`, `P1`, `P3`), catching even a single contradictory answer from a false claimant and verifying the live Pedersen commitment `C_ES` once watermarking has been run.
+7. **Four Integrated User Profiles:**
    - **Seller Profile:** IP Author and Licensor 4-stage sequential pipeline + Commitments and Private Evidence.
    - **Buyer Profile:** Licensee contribution, biometric feature vector $B$, transaction review, approval, and cryptographic provenance.
    - **Verifier Profile:** Independent third-party dispute verification authority testing suspicious designs against 6 standard attack presets.
@@ -174,16 +176,36 @@ The system evaluates three distinct verification problems with strictly separate
 
 ---
 
-## 8. Built-in Benchmarks
+## 8. Supported Benchmarks (Multi-Design `v1..vN`, `R1..Rk`)
 
-| Benchmark ID | Benchmark Name | Operations / Description | Target Variables |
-|---|---|---|:---:|
-| `iir_butterworth` | IIR Butterworth Filter | 8-order filter (add: 2, mul: 2, sub: 2) | 27 variables |
-| `4point_dct` | 4-Point Discrete Cosine Transform | Matrix multiplication (4 mul, 3 add) | 12 variables |
-| `fir_filter` | Finite Impulse Response Filter | 16-tap digital filter (23 operations) | 16 variables |
-| `arf_filter` | Auto-Regressive Filter | Lattice/ladder architecture (28 operations) | 28 variables |
-| `mesa_benchmark` | MESA Benchmark | Graphics pipeline transformation kernel | 18 variables |
-| `conv3x3_kernel` | Conv 3×3 Accelerator | 2D image convolution accelerator | 35 variables |
+| Design ID | Design Name | Size | Steps | Nodes | Storage Vars | 4-Rule (`E4`) | 5-Rule (`E4 \|\| R5`) |
+|---|---|---|---:|---:|---:|---:|---:|
+| `4dct` | 4DCT | Small | 4 | 7 | `v1..v15` | 70b | 130b |
+| `iir_butterworth` | IIR Butterworth Filter | Small | 7 | 13 | `v1..v27` | 143b | 251b |
+| `8dct` | 8DCT | Moderate | 8 | 15 | `v1..v31` | 165b | 289b |
+| `dwt` | DWT | Moderate | 10 | 17 | `v1..v27` | 204b | 312b |
+| `cnn3x3` | CNN (3×3) | Moderate | 9 | 17 | `v1..v35` | 221b | 361b |
+| `fir16` | 16-Tap FIR Filter | Large | 16 | 31 | `v1..v63` | 372b | 624b |
+| `cnn5x5` | CNN (5×5) | Large | 10 | 49 | `v1..v99` | 735b | 1131b |
+
+### Additional Multi-Design REST Endpoints
+- `GET /api/judge/designs` — List all 7 supported design profiles and structural metadata.
+- `POST /api/judge/multi/simulate` — Run black-box structural interrogation (`design_id` optional; omit to run all 7) returning questions, timing, checkpoints, and `VALID`/`INVALID` status.
+- `POST /api/judge/multi/live_simulate` — Run black-box interrogation with **Block-0 auto-detection** against the live post-watermark transaction and verify Pedersen commitment `C_ES` (returns `NOT_AVAILABLE` if watermarking has not yet run).
+- `POST /api/judge/multi/single_lie` — Test whether a single contradictory answer is caught.
+- `POST /api/watermark/run_design` — Run end-to-end 5-rule watermarking for any of the 7 designs at `32`, `64`, `128`, or `256` bits.
+
+### Live Interrogation & Commitment Timing (2 Warm-Up + 10 Trials, Watermarking Excluded)
+
+| Design | Bits (`E4 + R5`) | Questions | Interrogation (ms) | Pedersen `C_ES` Verify (ms) | Total (ms) |
+|---|---:|---:|---:|---:|---:|
+| `4dct` | 130 | 84 | `2.85 ± 0.31` | `1.94 ± 0.05` | **`4.79 ± 0.35`** |
+| `iir_butterworth` | 251 | 121 | `6.53 ± 0.48` | `2.14 ± 0.29` | **`8.67 ± 0.56`** |
+| `8dct` | 289 | 133 | `8.67 ± 1.16` | `2.17 ± 0.40` | **`10.84 ± 1.24`** |
+| `dwt` | 312 | 138 | `9.09 ± 1.60` | `2.17 ± 0.31` | **`11.26 ± 1.87`** |
+| `cnn3x3` | 361 | 145 | `9.46 ± 0.41` | `2.03 ± 0.08` | **`11.49 ± 0.45`** |
+| `fir16` *(live `v1..v63`)* | 624 | 229 | `26.97 ± 2.62` | `2.24 ± 0.24` | **`29.21 ± 2.83`** |
+| `cnn5x5` | 1131 | 307 | `55.23 ± 2.10` | `2.11 ± 0.12` | **`57.34 ± 2.15`** |
 
 ---
 
@@ -199,17 +221,20 @@ design ip/
 │   │
 │   ├── hls/                         # High-Level Synthesis & graph transformations
 │   │   ├── dfg.py                   # Data-Flow Graph definitions & built-in benchmarks
+│   │   ├── benchmark_designs.py     # Clean v1..vN DFG & explicit ScheduledDFG factories (7 designs)
 │   │   ├── scheduler.py             # Resource-constrained list scheduler
-│   │   ├── cig.py                   # Compatibility Interference Graph & constraint mapper
-│   │   ├── register_allocator.py    # Graph-coloring register allocation
+│   │   ├── cig.py                   # CIG & empty-edge-first EE/OO watermark constraint mapper
+│   │   ├── register_allocator.py    # 1-indexed (R1..Rk) graph-coloring register allocation
 │   │   ├── rtl_generator.py         # Synthesizable Verilog RTL generator
-│   │   └── structural_encoder.py    # Structural design encoding (Rules 1-5, 143b & 251b)
+│   │   └── structural_encoder.py    # Structural design encoding (Rules 1-5)
 │   │
 │   ├── verification/                # Simulation and judge verification
 │   │   ├── test_vector_generator.py # Stratified pseudorandom test vector generator
 │   │   ├── simulator.py             # Cycle-accurate Verilog behavioral simulator
 │   │   ├── behavioral_verifier.py   # Output equivalence comparator
-│   │   ├── interrogation_engine.py  # Judge question bank (124 questions) & solver
+│   │   ├── design_profiles.py       # Canonical multi-design profile registry (7 designs)
+│   │   ├── multi_design_interrogation.py # Generalized black-box interrogation engine
+│   │   ├── interrogation_engine.py  # Legacy IIR Butterworth question bank (124 questions) & solver
 │   │   └── interrogation_analysis.py # Simulation harness for interrogation analysis
 │   │
 │   ├── forensics/                   # Watermark extraction and forensic analysis
@@ -244,7 +269,9 @@ design ip/
 │   ├── test_interrogation_report.py # Judge analysis report & subtab integrity
 │   ├── test_final_results_analysis.py     # Authoritative Sections A-D verification
 │   ├── test_watermark_strength_and_constraint_analysis.py # Multi-length experiments
-│   └── test_buyer_profile_and_embedding_options.py # Buyer profile & length options
+│   ├── test_buyer_profile_and_embedding_options.py # Buyer profile & length options
+│   ├── test_multi_design_interrogation.py # 7-design black-box interrogation & single-lie tests
+│   └── test_multi_design_watermarking.py  # 7-design v1..vN, R1..Rk & 32/64/128/256 tests
 │
 ├── requirements.txt                 # Pinned runtime and development dependencies
 └── README.md                        # Master documentation and verification guide

@@ -139,21 +139,16 @@ class WatermarkCapacityAnalyzer:
         new_edges = [p for p in all_candidates if not base_cig.has_edge(p[0], p[1])]
 
         total_capacity = len(all_candidates)
-        # Safe guaranteed capacity is balanced across even/odd pools so any bit distribution is embeddable
+        # Safe guaranteed unique-edge capacity balanced across even/odd pools
         guaranteed_capacity = min(len(even_pairs), len(odd_pairs)) * 2
 
-        if total_capacity >= 100:
-            # Full-watermark model for standard designs (like iir_butterworth):
-            # Design supports the complete canonical 256-bit watermark
-            max_capacity = 256
-            recommended_length = 256
-        else:
-            # Small designs (e.g. dct4, fir) with limited candidate variable pools:
-            max_capacity = total_capacity
-            if total_capacity < 32:
-                recommended_length = min(8, guaranteed_capacity) if guaranteed_capacity > 0 else total_capacity
-            else:
-                recommended_length = min(32, guaranteed_capacity)
+        # All designs support variable watermark lengths (32, 64, 128, 256).
+        # When unique candidate pairs < requested length (e.g., small designs like 4DCT),
+        # WatermarkCIGMapper prioritizes unused pairs first and deterministically reuses
+        # pool pairs so full 256-bit watermarking still succeeds cleanly.
+        max_capacity = 256 if (len(even_pairs) > 0 and len(odd_pairs) > 0) else total_capacity
+        recommended_length = 256 if max_capacity >= 256 else max_capacity
+        supported_lengths = [32, 64, 128, 256]
 
         return {
             "storage_variable_count": len(nodes),
@@ -165,8 +160,11 @@ class WatermarkCapacityAnalyzer:
             "already_existing_edge_count": len(existing_edges),
             "available_new_edge_count": len(new_edges),
             "max_capacity": max_capacity,
+            "unique_pair_capacity": total_capacity,
+            "requires_pair_reuse_for_256": total_capacity < 256,
             "safe_guaranteed_capacity": guaranteed_capacity,
             "recommended_default_length": recommended_length,
+            "supported_lengths": supported_lengths,
             "candidate_even_even_pairs": [list(p) for p in even_pairs],
             "candidate_odd_odd_pairs": [list(p) for p in odd_pairs],
         }
@@ -241,15 +239,27 @@ class WatermarkCIGMapper:
         artificial_edges: Set[Tuple[str, str]] = set()
         embedding_log: List[Dict[str, Any]] = []
 
+        # Prioritize unconnected candidate pairs first to maximize unique embedded constraints;
+        # once a pool is exhausted (e.g., 256-bit watermark on small designs like 4DCT),
+        # deterministically cycle through the pool while marking ALREADY_EXISTS / pair_reused.
+        even_new = [p for p in even_pairs if p not in current_edges and (p[1], p[0]) not in current_edges]
+        odd_new = [p for p in odd_pairs if p not in current_edges and (p[1], p[0]) not in current_edges]
+        even_ordered = even_new + [p for p in even_pairs if p not in even_new]
+        odd_ordered = odd_new + [p for p in odd_pairs if p not in odd_new]
+
         even_idx = 0
         odd_idx = 0
 
         for bit_idx, bit in enumerate(watermark_bitstream):
             if bit == "0":
-                target_pair = even_pairs[bit_idx % len(even_pairs)]
+                pair_reused = even_idx >= len(even_ordered)
+                target_pair = even_ordered[even_idx % len(even_ordered)]
+                even_idx += 1
                 rule_name = "EVEN_EVEN"
             elif bit == "1":
-                target_pair = odd_pairs[bit_idx % len(odd_pairs)]
+                pair_reused = odd_idx >= len(odd_ordered)
+                target_pair = odd_ordered[odd_idx % len(odd_ordered)]
+                odd_idx += 1
                 rule_name = "ODD_ODD"
             else:
                 raise ValueError(f"Invalid watermark bit '{bit}' at position {bit_idx}")
@@ -268,6 +278,7 @@ class WatermarkCIGMapper:
                 "pair": list(target_pair),
                 "rule": rule_name,
                 "edge_status": edge_status,
+                "pair_reused": pair_reused,
             })
 
         return ConstrainedCIG(

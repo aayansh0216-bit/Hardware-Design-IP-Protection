@@ -285,14 +285,18 @@
                                     <div class="form-row">
                                         <div class="form-group" style="flex: 1.2;">
                                             <select id="wmLengthMode" class="form-select">
-                                                <option value="auto">Automatic (Design Maximum)</option>
+                                                <option value="auto">Automatic (256 bits)</option>
+                                                <option value="32">32 bits</option>
+                                                <option value="64">64 bits</option>
+                                                <option value="128">128 bits</option>
+                                                <option value="256">256 bits (Full)</option>
                                                 <option value="custom">Custom Bit Length</option>
                                             </select>
                                         </div>
                                         <div class="form-group" style="flex: 0.8; display: none;"
                                             id="customLengthGroup">
-                                            <input type="number" id="customWmLength" class="form-control" value="16"
-                                                min="1" max="100" placeholder="Bits">
+                                            <input type="number" id="customWmLength" class="form-control" value="256"
+                                                min="1" max="256" placeholder="Bits">
                                         </div>
                                     </div>
                                     <div id="capacityInfoBox" class="capacity-info-panel">
@@ -391,7 +395,13 @@
                                         <div class="form-group" style="margin-bottom: 0;">
                                             <label for="sellerDesignSelect">Select Design</label>
                                             <select id="sellerDesignSelect" class="form-select">
-                                                <option value="iir_butterworth" selected>IIR Butterworth Filter</option>
+                                                <option value="iir_butterworth" selected>IIR Butterworth Filter (13 nodes, v1..v27)</option>
+                                                <option value="4dct">4DCT (7 nodes, v1..v15)</option>
+                                                <option value="8dct">8DCT (15 nodes, v1..v31)</option>
+                                                <option value="dwt">DWT (17 nodes, v1..v27)</option>
+                                                <option value="cnn3x3">CNN 3x3 (17 nodes, v1..v35)</option>
+                                                <option value="fir16">16-Tap FIR Filter (31 nodes, v1..v63)</option>
+                                                <option value="cnn5x5">CNN 5x5 (49 nodes, v1..v99)</option>
                                             </select>
                                         </div>
                                         <div class="form-group" style="margin-bottom: 0;">
@@ -4310,6 +4320,100 @@
                     </button>
                 </div>
             </div>
+
+            <!-- Multi-Design Black-Box Interrogation Panel (Auto-Detect + Live Commitment) -->
+            <div class="card" style="margin-bottom: 1rem; border: 1px solid rgba(56, 189, 248, 0.25); background: rgba(15, 23, 42, 0.65);">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.65rem;">
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.95rem; color: var(--accent-cyan);">
+                            Multi-Design Black-Box Interrogation (All 7 Designs &bull; Block-0 Auto-Detect)
+                        </div>
+                        <div style="font-size: 0.78rem; color: var(--text-muted);">
+                            Questions discover structure from Block 0 first; uses live post-watermark <code>E_S</code> &amp; Pedersen <code>C_ES</code> when Seller watermarking has run.
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+                        <select id="mdJudgeDesignSelect" class="form-select" style="width: auto; font-size: 0.8rem; padding: 0.35rem 0.6rem;">
+                            <option value="">Active Transaction (Auto)</option>
+                            <option value="iir_butterworth">IIR Butterworth (251b)</option>
+                            <option value="4dct">4DCT (130b)</option>
+                            <option value="8dct">8DCT (289b)</option>
+                            <option value="dwt">DWT (312b)</option>
+                            <option value="cnn3x3">CNN 3x3 (361b)</option>
+                            <option value="fir16">FIR 16 (688b / 624b live)</option>
+                            <option value="cnn5x5">CNN 5x5 (1131b)</option>
+                        </select>
+                        <button type="button" class="btn-primary" style="font-size: 0.78rem; padding: 0.38rem 0.8rem;" onclick="runMultiDesignLiveInterrogation()">
+                            Run Interrogation &amp; Verify C_ES
+                        </button>
+                        <button type="button" class="btn-secondary" style="font-size: 0.78rem; padding: 0.38rem 0.8rem;" onclick="runMultiDesignAllBenchmark()">
+                            Benchmark All 7
+                        </button>
+                    </div>
+                </div>
+                <div id="mdJudgeResultBox" style="font-size: 0.8rem; color: var(--text-muted); display: none; border-top: 1px solid rgba(148, 163, 184, 0.15); padding-top: 0.65rem;"></div>
+            </div>
+            <script>
+            async function runMultiDesignLiveInterrogation() {
+                const box = document.getElementById("mdJudgeResultBox");
+                const sel = document.getElementById("mdJudgeDesignSelect").value;
+                box.style.display = "block";
+                box.innerHTML = "Running black-box interrogation...";
+                try {
+                    const res = await fetch("/api/judge/multi/live_simulate", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ design_id: sel || null, use_live_transaction: true }),
+                    });
+                    const d = await res.json();
+                    if (!res.ok) { box.innerHTML = `<span style="color:#f87171;">Error: ${d.detail || res.status}</span>`; return; }
+                    const c = d.commitment_verification || {};
+                    const cColor = c.status === "VERIFIED" ? "#4ade80" : (c.status === "COMMITMENT_MISMATCH" ? "#f87171" : "#fbbf24");
+                    const vColor = d.validation_status === "VALID" ? "#4ade80" : "#f87171";
+                    box.innerHTML = `
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:0.5rem;">
+                            <div><strong>Design:</strong> <code>${d.design_id}</code></div>
+                            <div><strong>Block-0 Detected:</strong> <code>${d.detected_from_block0}</code></div>
+                            <div><strong>Source:</strong> <code>${d.source}</code></div>
+                            <div><strong>Bits (E4 + R5):</strong> ${d.total_bits} (${d.e4_bits}+${d.r5_bits})</div>
+                            <div><strong>Questions:</strong> ${d.total_questions} <span style="opacity:0.7;">(+${d.fallback_questions_available} fallback)</span></div>
+                            <div><strong>Time:</strong> ${d.total_time_ms} ms <span style="opacity:0.7;">(int: ${d.interrogation_time_ms} ms)</span></div>
+                            <div><strong>Bitstream:</strong> <strong style="color:${vColor};">${d.validation_status}</strong></div>
+                            <div><strong>Pedersen C_ES:</strong> <strong style="color:${cColor};">${c.status}</strong></div>
+                        </div>
+                        <div style="margin-top:0.35rem; font-size:0.75rem; opacity:0.85;">${c.detail || ""}</div>
+                    `;
+                } catch (err) {
+                    box.innerHTML = `<span style="color:#f87171;">Network error: ${err}</span>`;
+                }
+            }
+            async function runMultiDesignAllBenchmark() {
+                const box = document.getElementById("mdJudgeResultBox");
+                box.style.display = "block";
+                box.innerHTML = "Benchmarking all 7 designs...";
+                try {
+                    const res = await fetch("/api/judge/multi/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+                    const data = await res.json();
+                    if (!res.ok) { box.innerHTML = `<span style="color:#f87171;">Error: ${data.detail || res.status}</span>`; return; }
+                    const rows = (data.results || []).map(r => `
+                        <tr>
+                            <td style="padding:0.25rem 0.5rem;"><code>${r.design_id}</code></td>
+                            <td style="padding:0.25rem 0.5rem; text-align:right;">${r.total_bits} (${r.e4_bits}+${r.r5_bits})</td>
+                            <td style="padding:0.25rem 0.5rem; text-align:right;">${r.total_questions} (${r.e4_questions}+${r.r5_questions})</td>
+                            <td style="padding:0.25rem 0.5rem; text-align:right;">${r.elapsed_time_ms} ms</td>
+                            <td style="padding:0.25rem 0.5rem; text-align:center; color:${r.validation_status==='VALID'?'#4ade80':'#f87171'}; font-weight:600;">${r.validation_status}</td>
+                        </tr>`).join("");
+                    box.innerHTML = `<table style="width:100%; border-collapse:collapse; font-size:0.78rem;">
+                        <thead><tr style="border-bottom:1px solid rgba(148,163,184,0.25); text-align:left;">
+                            <th style="padding:0.25rem 0.5rem;">Design</th><th style="padding:0.25rem 0.5rem; text-align:right;">Bits</th>
+                            <th style="padding:0.25rem 0.5rem; text-align:right;">Questions</th><th style="padding:0.25rem 0.5rem; text-align:right;">Time</th>
+                            <th style="padding:0.25rem 0.5rem; text-align:center;">Status</th>
+                        </tr></thead><tbody>${rows}</tbody></table>`;
+                } catch (err) {
+                    box.innerHTML = `<span style="color:#f87171;">Network error: ${err}</span>`;
+                }
+            }
+            </script>
 
             <!-- Judge Profile Workflow Sub-Tabs -->
             <div class="judge-workflow-nav" id="judgeWorkflowNav">
